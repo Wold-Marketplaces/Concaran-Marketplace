@@ -1656,6 +1656,15 @@
                         placeholder="Estado, año, medidas, condiciones de entrega..."></textarea>
                     <small id="contadorDescripcion" class="contador-texto">0 / 300</small>
                 </div>
+                <div style="display:flex; gap:.5rem; flex-wrap:wrap; margin-bottom:.5rem;">
+                    <button type="button" class="btn-chico" id="btnIaAyuda"
+                        style="background:#ede9fe; color:#6d28d9; border:1px solid #c4b5fd;">
+                        ✨ Completar título y descripción con IA
+                    </button>
+                    <small style="color:var(--secondary); align-self:center;">
+                        La IA propone textos; vos los revisás antes de publicar.
+                    </small>
+                </div>
                 <div class="form-error" id="productoError"></div>
                 <div class="form-ok" id="productoOk"></div>
                 <button type="submit" class="submit-button" id="btnPublicar">Publicar</button>
@@ -2138,6 +2147,96 @@
 
             const $ = (id) => document.getElementById(id);
 
+            // ---- IA para ayudar a publicar (uso del dueño del sitio) ----
+            const IA_API_KEY = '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';
+            const IA_BASE_URL = 'https://openrouter.ai/api/v1';
+            const IA_MODEL = 'openrouter/free';
+
+            /**
+             * Pide a la IA un título y una descripción para la publicación.
+             * Usa lo que el vendedor ya escribió; si no hay nada, le pide
+             * una descripción breve del producto.
+             */
+            async function generarPublicacionConIA() {
+                const btn = $('btnIaAyuda');
+                btn.disabled = true;
+                const textoOriginal = btn.textContent;
+                btn.textContent = '✨ Generando...';
+
+                try {
+                    let detalles = [
+                        $('prodTitulo').value.trim() && 'Título actual: ' + $('prodTitulo').value.trim(),
+                        $('prodCategoria').value && $('prodCategoria').value !== 'all'
+                            ? 'Categoría: ' + $('prodCategoria').value : null,
+                        $('prodPrecio').value.trim() && 'Precio: ' + $('prodPrecio').value.trim(),
+                        $('prodDescripcion').value.trim() &&
+                            'Descripción actual: ' + $('prodDescripcion').value.trim()
+                    ].filter(Boolean).join('\n');
+
+                    if (!detalles) {
+                        detalles = prompt(
+                            'Contame brevemente qué producto querés publicar ' +
+                            '(qué es, marca, modelo, estado, año, medidas...):'
+                        );
+                        if (!detalles) return;
+                    }
+
+                    const maxDesc = Tienda.maxDescripcion();
+                    const respuesta = await fetch(IA_BASE_URL + '/chat/completions', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': 'Bearer ' + IA_API_KEY
+                        },
+                        body: JSON.stringify({
+                            model: IA_MODEL,
+                            messages: [
+                                {
+                                    role: 'system',
+                                    content:
+                                        'Sos un redactor de publicaciones para un marketplace local. ' +
+                                        'Respondé SOLO con JSON válido, sin markdown ni explicaciones: ' +
+                                        '{"titulo": "...", "descripcion": "..."}. ' +
+                                        'El título: máximo 80 caracteres, claro y con datos clave. ' +
+                                        'La descripción: máximo ' + maxDesc + ' caracteres, en español rioplatense, ' +
+                                        'tono cercano, mencionando estado, año, medidas y condiciones de entrega si aplica. ' +
+                                        'Sin emojis, sin hashtags, sin inventar datos que no te dieron.'
+                                },
+                                { role: 'user', content: detalles }
+                            ],
+                            temperature: 0.7
+                        })
+                    });
+
+                    if (!respuesta.ok) {
+                        const t = await respuesta.text();
+                        throw new Error('La IA respondió error ' + respuesta.status + ': ' + t.slice(0, 200));
+                    }
+
+                    const data = await respuesta.json();
+                    const contenido = data.choices && data.choices[0] && data.choices[0].message
+                        ? data.choices[0].message.content : '';
+
+                    // La IA puede devolver el JSON con ```json ... ``` alrededor
+                    const limpio = contenido.replace(/```json|```/g, '').trim();
+                    const parsed = JSON.parse(limpio);
+
+                    if (parsed.titulo) $('prodTitulo').value = String(parsed.titulo).slice(0, 120);
+                    if (parsed.descripcion) {
+                        $('prodDescripcion').value = String(parsed.descripcion).slice(0, maxDesc);
+                        pintarContadorDescripcion();
+                    }
+                    mostrarOk('productoOk',
+                        '✨ La IA propuso un texto. Revisalo, ajustalo si querés y publicá.');
+                } catch (err) {
+                    mostrarError('productoError',
+                        'No se pudo generar con IA: ' + (err.message || err));
+                } finally {
+                    btn.disabled = false;
+                    btn.textContent = textoOriginal;
+                }
+            }
+
             // ---- avisos ----------------------------------------------------
             function mostrarError(id, texto) {
                 const el = $(id);
@@ -2329,6 +2428,9 @@
                         btn.textContent = 'Crear cuenta y publicar';
                     }
                 });
+
+                // ---- IA: completar publicación -------------------------------
+                $('btnIaAyuda').addEventListener('click', generarPublicacionConIA);
 
                 // ---- publicar producto --------------------------------------
                 $('formProducto').addEventListener('submit', async (e) => {
