@@ -2148,9 +2148,9 @@
             const $ = (id) => document.getElementById(id);
 
             // ---- IA para ayudar a publicar (uso del dueño del sitio) ----
-            const IA_API_KEY = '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';
-            const IA_BASE_URL = 'https://openrouter.ai/api/v1';
-            const IA_MODEL = 'openrouter/free';
+            // La API key de OpenRouter vive en los secrets de Supabase,
+            // dentro de la Edge Function 'generar-publicacion'.
+            const IA_FUNCTION_URL = SUPABASE_URL + '/functions/v1/generar-publicacion';
 
             /**
              * Pide a la IA un título y una descripción para la publicación.
@@ -2182,48 +2182,24 @@
                     }
 
                     const maxDesc = Tienda.maxDescripcion();
-                    const respuesta = await fetch(IA_BASE_URL + '/chat/completions', {
+                    const respuesta = await fetch(IA_FUNCTION_URL, {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
-                            'Authorization': 'Bearer ' + IA_API_KEY
+                            'apikey': SUPABASE_ANON_KEY,
+                            'Authorization': 'Bearer ' + SUPABASE_ANON_KEY
                         },
-                        body: JSON.stringify({
-                            model: IA_MODEL,
-                            messages: [
-                                {
-                                    role: 'system',
-                                    content:
-                                        'Sos un redactor de publicaciones para un marketplace local. ' +
-                                        'Respondé SOLO con JSON válido, sin markdown ni explicaciones: ' +
-                                        '{"titulo": "...", "descripcion": "..."}. ' +
-                                        'El título: máximo 80 caracteres, claro y con datos clave. ' +
-                                        'La descripción: máximo ' + maxDesc + ' caracteres, en español rioplatense, ' +
-                                        'tono cercano, mencionando estado, año, medidas y condiciones de entrega si aplica. ' +
-                                        'Sin emojis, sin hashtags, sin inventar datos que no te dieron.'
-                                },
-                                { role: 'user', content: detalles }
-                            ],
-                            temperature: 0.7
-                        })
+                        body: JSON.stringify({ detalles: detalles, maxDescripcion: maxDesc })
                     });
 
+                    const data = await respuesta.json().catch(() => ({}));
                     if (!respuesta.ok) {
-                        const t = await respuesta.text();
-                        throw new Error('La IA respondió error ' + respuesta.status + ': ' + t.slice(0, 200));
+                        throw new Error(data.error || ('Error ' + respuesta.status));
                     }
 
-                    const data = await respuesta.json();
-                    const contenido = data.choices && data.choices[0] && data.choices[0].message
-                        ? data.choices[0].message.content : '';
-
-                    // La IA puede devolver el JSON con ```json ... ``` alrededor
-                    const limpio = contenido.replace(/```json|```/g, '').trim();
-                    const parsed = JSON.parse(limpio);
-
-                    if (parsed.titulo) $('prodTitulo').value = String(parsed.titulo).slice(0, 120);
-                    if (parsed.descripcion) {
-                        $('prodDescripcion').value = String(parsed.descripcion).slice(0, maxDesc);
+                    if (data.titulo) $('prodTitulo').value = String(data.titulo).slice(0, 120);
+                    if (data.descripcion) {
+                        $('prodDescripcion').value = String(data.descripcion).slice(0, maxDesc);
                         pintarContadorDescripcion();
                     }
                     mostrarOk('productoOk',
